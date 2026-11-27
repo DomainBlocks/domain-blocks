@@ -29,13 +29,17 @@ public static class MongoEventStoreAdmin
                     Unique = true
                 }),
 
-            // Only appends whose caller supplied a commit ID store one, so the index holds just the IDs that a retry
-            // can repeat. The pre-commit lookup's $in on commit IDs implies the filter, so it can use the index.
+            // A commit ID identifies an append, so the index holds one entry per append, on its first event, and only
+            // for appends whose caller supplied one. The pre-commit lookup matches both terms of the filter, so it can
+            // use the index. Making it unique would cost about a tenth of the throughput of appends with commit IDs,
+            // and isn't needed: the pre-commit query's snapshot read keeps a repeat from writing its events twice.
             new(builder.Ascending(x => x.CommitId),
                 new CreateIndexOptions<EventLogEntry>
                 {
                     Name = EventLogIndexNames.CommitId,
-                    PartialFilterExpression = Builders<EventLogEntry>.Filter.Exists(x => x.CommitId)
+                    PartialFilterExpression =
+                        Builders<EventLogEntry>.Filter.Exists(x => x.CommitId) &
+                        Builders<EventLogEntry>.Filter.Eq(x => x.CommitIndex, 0)
                 })
         ];
 

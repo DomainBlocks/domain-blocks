@@ -7,6 +7,17 @@ namespace DomainBlocks.EventStore.MongoDB;
 internal sealed class AppenderPolicy(IMongoCollection<BsonDocument> eventLog) :
     IMongoSequencedAppenderPolicy<AppendContext>
 {
+    private static readonly ClientSessionOptions CausallyConsistent = new() { CausalConsistency = true };
+
+    private static readonly ProjectionDefinition<BsonDocument> CommitIdProjection =
+        Builders<BsonDocument>.Projection.Include(EventLogEntry.FieldNames.CommitId);
+
+    private readonly IMongoClient _client = eventLog.Database.Client;
+
+    private readonly IMongoCollection<BsonDocument> _eventLog = eventLog
+        .WithReadConcern(ReadConcern.Majority)
+        .WithReadPreference(ReadPreference.Primary);
+
     private readonly PreCommitQuery _preCommitQuery = new(eventLog);
     private readonly Buffers _buffers = new();
 
@@ -68,14 +79,9 @@ internal sealed class AppenderPolicy(IMongoCollection<BsonDocument> eventLog) :
         }
     }
 
-    public ValueTask<ConflictResolution> OnConflictAsync(
+    public async ValueTask<ConflictResolution> OnConflictAsync(
         AppendConflict<AppendContext> conflict,
         CancellationToken cancellationToken)
-    {
-        return ValueTask.FromResult(ResolveConflict(conflict));
-    }
-
-    private static ConflictResolution ResolveConflict(AppendConflict<AppendContext> conflict)
     {
         // MongoDB does not populate WriteError.Details for duplicate key errors (code 11000). The only signal is the
         // error message, which includes the index name. Matching on it is fragile, but it is the only option that the
@@ -90,6 +96,27 @@ internal sealed class AppenderPolicy(IMongoCollection<BsonDocument> eventLog) :
                     conflict.OriginatingException));
         }
 
+        if (conflict.Context.CommitId is not null)
+        {
+            // Another store instance may have committed this append while this one prepared it, at the same stream
+            // positions, so the event at the conflicting position tells whether this append is a repeat. Finding
+            // nothing means the conflicting append was rolled back.
+            var conflictingDocument = conflict.Documents[conflict.DocumentIndex];
+            var filter = StreamPositionFilter(conflictingDocument);
+
+            var conflictingEvent = await FindAfterConflictAsync(filter, conflict, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (conflictingEvent is null)
+                return ConflictResolution.Retry;
+
+            if (conflictingEvent.GetValue(EventLogEntry.FieldNames.CommitId, BsonNull.Value) ==
+                conflictingDocument[EventLogEntry.FieldNames.CommitId])
+            {
+                return ConflictResolution.Succeed;
+            }
+        }
+
         var expectedStreamState = conflict.Context.ExpectedStreamState;
         var canRetry = expectedStreamState.Kind is ExpectedStreamStateKind.Any or ExpectedStreamStateKind.Exists;
 
@@ -99,6 +126,34 @@ internal sealed class AppenderPolicy(IMongoCollection<BsonDocument> eventLog) :
                 conflict.Context.StreamId,
                 expectedStreamState,
                 innerException: conflict.OriginatingException));
+    }
+
+    // A causally consistent read after the conflict's time sees the documents that the append conflicted with, even
+    // on a newly elected primary whose majority view still lags.
+    private async Task<BsonDocument?> FindAfterConflictAsync(
+        FilterDefinition<BsonDocument> filter,
+        AppendConflict<AppendContext> conflict,
+        CancellationToken cancellationToken)
+    {
+        using var session = await _client
+            .StartSessionAsync(CausallyConsistent, cancellationToken)
+            .ConfigureAwait(false);
+
+        session.AdvanceOperationTime(conflict.OperationTime);
+
+        return await _eventLog
+            .Find(session, filter)
+            .Project(CommitIdProjection)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static FilterDefinition<BsonDocument> StreamPositionFilter(BsonDocument document)
+    {
+        var builder = Builders<BsonDocument>.Filter;
+
+        return builder.Eq(EventLogEntry.FieldNames.StreamId, document[EventLogEntry.FieldNames.StreamId]) &
+            builder.Eq(EventLogEntry.FieldNames.StreamPosition, document[EventLogEntry.FieldNames.StreamPosition]);
     }
 
     private sealed class Buffers
