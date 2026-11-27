@@ -10,11 +10,12 @@ using Shouldly;
 namespace DomainBlocks.Benchmarking.EventStore;
 
 /// <summary>
-/// Append and read benchmarks shared by every store. Each append test writes one small event per append. In the
-/// closed-loop tests, each worker appends to a stream of its own until the stream holds
-/// <see cref="DefaultEventsPerStream"/> events, unless the test sets another length, and then starts a new stream. The
-/// open-loop test takes its streams from an <see cref="IdleStreamPool"/>. Results are printed to the test output. An
-/// append test fails only if an append fails, and a read test fails only if it reads the wrong number of events.
+/// Append and read benchmarks shared by every store. Each append test writes one small event per append, with a new
+/// commit ID when <see cref="CommitIdsEnvironmentVariable"/> is <c>true</c>. In the closed-loop tests, each worker
+/// appends to a stream of its own until the stream holds <see cref="DefaultEventsPerStream"/> events, unless the test
+/// sets another length, and then starts a new stream. The open-loop test takes its streams from an
+/// <see cref="IdleStreamPool"/>. Results are printed to the test output. An append test fails only if an append fails,
+/// and a read test fails only if it reads the wrong number of events.
 /// </summary>
 [Category("Benchmark")]
 public abstract class EventStoreBenchmarkTests<TStreamPos, TLogPos>(
@@ -28,6 +29,17 @@ public abstract class EventStoreBenchmarkTests<TStreamPos, TLogPos>(
     /// length.
     /// </summary>
     protected const int DefaultEventsPerStream = 10;
+
+    /// <summary>
+    /// The environment variable that, set to <c>true</c>, makes each append test supply a new commit ID with every
+    /// append, so that the store checks whether each append is a repeat.
+    /// </summary>
+    public const string CommitIdsEnvironmentVariable = "DBX_BENCHMARK_COMMIT_IDS";
+
+    private static readonly bool SuppliesCommitIds =
+        bool.TryParse(Environment.GetEnvironmentVariable(CommitIdsEnvironmentVariable), out var supplies) && supplies;
+
+    private static readonly string CommitIdsLabel = SuppliesCommitIds ? ", with commit IDs" : "";
 
     private readonly EventTypeMap _eventTypeMap = new EventTypeMapBuilder().Add<TestEvent>().Build();
 
@@ -54,7 +66,9 @@ public abstract class EventStoreBenchmarkTests<TStreamPos, TLogPos>(
 
         await BenchmarkReport.WriteEnvironmentAsync(eventStore.GetType(), await Harness.DescribeAsync());
         await BenchmarkReport.WriteLatencyAsync(
-            $"append latency, 1 in flight, 1 event per append, {DefaultEventsPerStream} events per stream", result);
+            $"append latency, 1 in flight, 1 event per append{CommitIdsLabel}, " +
+            $"{DefaultEventsPerStream} events per stream",
+            result);
 
         result.Errors.ShouldBe(0, "a latency figure with failed appends is not meaningful");
         result.Latencies.TotalCount.ShouldBeGreaterThan(0);
@@ -130,7 +144,7 @@ public abstract class EventStoreBenchmarkTests<TStreamPos, TLogPos>(
 
             await BenchmarkReport.WriteOpenLoopAsync(
                 $"open-loop append, {instanceCount} instance(s), {options.Rate:N0}/s offered, " +
-                $"1 event per append, {DefaultEventsPerStream} events per stream",
+                $"1 event per append{CommitIdsLabel}, {DefaultEventsPerStream} events per stream",
                 result);
 
             result.Errors.ShouldBe(0, "an open-loop figure with failed appends is not meaningful");
@@ -203,7 +217,7 @@ public abstract class EventStoreBenchmarkTests<TStreamPos, TLogPos>(
 
             await BenchmarkReport.WriteThroughputAsync(
                 $"append throughput, {instanceCount} instance(s), {inFlight:N0} in flight, " +
-                $"1 event per append, {eventsPerStream:N0} event(s) per stream{names}",
+                $"1 event per append{CommitIdsLabel}, {eventsPerStream:N0} event(s) per stream{names}",
                 result);
 
             result.Errors.ShouldBe(0, "a throughput figure with failed appends is not meaningful");
@@ -244,7 +258,7 @@ public abstract class EventStoreBenchmarkTests<TStreamPos, TLogPos>(
                 : ExpectedStreamState<TStreamPos>.DoesNotExist;
 
             object[] events = [new TestEvent { Value = "Benchmark" }];
-            await instance.AppendAsync(lease.StreamId, events, expectedState, cancellationToken: ct);
+            await instance.AppendAsync(lease.StreamId, events, expectedState, NewCommitId(), cancellationToken: ct);
         }
         finally
         {
@@ -337,6 +351,8 @@ public abstract class EventStoreBenchmarkTests<TStreamPos, TLogPos>(
         CancellationToken ct)
     {
         object[] events = [new TestEvent { Value = "Benchmark" }];
-        return instance.AppendAsync(streamId, events, cancellationToken: ct);
+        return instance.AppendAsync(streamId, events, commitId: NewCommitId(), cancellationToken: ct);
     }
+
+    private static Guid? NewCommitId() => SuppliesCommitIds ? Guid.NewGuid() : null;
 }
