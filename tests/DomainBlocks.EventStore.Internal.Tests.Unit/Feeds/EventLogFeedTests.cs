@@ -10,6 +10,9 @@ public class EventLogFeedTests
 {
     private const int TestTimeoutMillis = 5 * 1000;
 
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan StabilityPeriod = TimeSpan.FromMinutes(2);
+
     private static readonly FeedResumeOptions FastRetryOptions = new()
     {
         RetryDelay = TimeSpan.FromMilliseconds(10),
@@ -455,15 +458,176 @@ public class EventLogFeedTests
         await feed.ConnectAsync(ct).ShouldThrowAsync<InvalidOperationException>();
     }
 
-    private static DelegateFeed CreateFeed(params IFeedSession<long, long>[] sessions)
+    [Test]
+    [CancelAfter(TestTimeoutMillis)]
+    public async Task Connect_SessionFailsAtOnce_DisposesSessionAndBacksOff(CancellationToken ct)
     {
-        var queue = new Queue<IFeedSession<long, long>>(sessions);
+        var clock = new RecordingTimeProvider();
+        var first = new ScriptedSession("s1", Throw(new IOException("lost")));
+        await using var feed = CreateFeed([first, new ScriptedSession("s2", Row(1)) { IsResumed = true }], clock);
 
+        var observer = new RecordingObserver();
+        using var attachment = feed.Attach(observer);
+        await feed.ConnectAsync(ct);
+
+        var reconnection = observer.ReadAsync(1, ct);
+        (await BacksOffAsync(reconnection, clock, ct)).ShouldBeTrue();
+        first.DisposeCount.ShouldBe(1);
+
+        clock.Advance(RetryDelay);
+        (await reconnection).ShouldBe(["row:1"]);
+    }
+
+    [Test]
+    [CancelAfter(TestTimeoutMillis)]
+    public async Task Connect_SessionFailsJustBeforeStabilityPeriod_BacksOff(CancellationToken ct)
+    {
+        var clock = new RecordingTimeProvider();
+        var justUnder = StabilityPeriod - TimeSpan.FromTicks(1);
+
+        await using var feed = CreateFeed(
+            [
+                new ScriptedSession("s1", Do(() => clock.Advance(justUnder)), Throw(new IOException("lost"))),
+                new ScriptedSession("s2", Row(1)) { IsResumed = true }
+            ],
+            clock);
+
+        var observer = new RecordingObserver();
+        using var attachment = feed.Attach(observer);
+        await feed.ConnectAsync(ct);
+
+        (await BacksOffAsync(observer.ReadAsync(1, ct), clock, ct)).ShouldBeTrue();
+    }
+
+    [Test]
+    [CancelAfter(TestTimeoutMillis)]
+    public async Task Connect_SessionFailsAfterStabilityPeriod_ReconnectsWithoutDelay(CancellationToken ct)
+    {
+        var clock = new RecordingTimeProvider();
+
+        await using var feed = CreateFeed(
+            [
+                new ScriptedSession("s1", Do(() => clock.Advance(StabilityPeriod)), Throw(new IOException("lost"))),
+                new ScriptedSession("s2", Row(1)) { IsResumed = true }
+            ],
+            clock);
+
+        var observer = new RecordingObserver();
+        using var attachment = feed.Attach(observer);
+        await feed.ConnectAsync(ct);
+
+        var reconnection = observer.ReadAsync(1, ct);
+        (await BacksOffAsync(reconnection, clock, ct)).ShouldBeFalse();
+        (await reconnection).ShouldBe(["row:1"]);
+    }
+
+    [Test]
+    [CancelAfter(TestTimeoutMillis)]
+    public async Task Connect_SessionDeliversRowThenFails_BacksOff(CancellationToken ct)
+    {
+        var clock = new RecordingTimeProvider();
+
+        await using var feed = CreateFeed(
+            [
+                new ScriptedSession("s1", Row(1), Throw(new IOException("lost"))),
+                new ScriptedSession("s2", Row(2)) { IsResumed = true }
+            ],
+            clock);
+
+        var observer = new RecordingObserver();
+        using var attachment = feed.Attach(observer);
+        await feed.ConnectAsync(ct);
+
+        (await observer.ReadAsync(1, ct)).ShouldBe(["row:1"]);
+
+        var reconnection = observer.ReadAsync(1, ct);
+        (await BacksOffAsync(reconnection, clock, ct)).ShouldBeTrue();
+
+        clock.Advance(RetryDelay);
+        (await reconnection).ShouldBe(["row:2"]);
+    }
+
+    [Test]
+    [CancelAfter(TestTimeoutMillis)]
+    public async Task Connect_SessionEndsWithoutError_BacksOff(CancellationToken ct)
+    {
+        var clock = new RecordingTimeProvider();
+
+        await using var feed = CreateFeed(
+            [new ScriptedSession("s1", End()), new ScriptedSession("s2", Row(1)) { IsResumed = true }],
+            clock);
+
+        var observer = new RecordingObserver();
+        using var attachment = feed.Attach(observer);
+        await feed.ConnectAsync(ct);
+
+        var reconnection = observer.ReadAsync(1, ct);
+        (await BacksOffAsync(reconnection, clock, ct)).ShouldBeTrue();
+
+        clock.Advance(RetryDelay);
+        (await reconnection).ShouldBe(["row:1"]);
+    }
+
+    [Test]
+    [CancelAfter(TestTimeoutMillis)]
+    public async Task Connect_SessionsKeepFailing_FaultsAtMaxRetryAttempts(CancellationToken ct)
+    {
+        var clock = new RecordingTimeProvider();
+        var lastError = new IOException("lost again");
+
+        await using var feed = CreateFeed(
+            [new ScriptedSession("s1", Throw(new IOException("lost"))), new ScriptedSession("s2", Throw(lastError))],
+            clock,
+            maxRetryAttempts: 1);
+
+        var observer = new RecordingObserver();
+        using var attachment = feed.Attach(observer);
+        await feed.ConnectAsync(ct);
+
+        await clock.ReadTimerAsync(ct);
+        clock.Advance(RetryDelay);
+
+        (await observer.Error.WaitAsync(ct)).ShouldBeSameAs(lastError);
+    }
+
+    // Nothing but the test ends a delay, so the next session can connect first only if the feed reconnected at once.
+    private static async Task<bool> BacksOffAsync(
+        Task<string[]> reconnection,
+        RecordingTimeProvider clock,
+        CancellationToken ct)
+    {
+        var backoff = clock.ReadTimerAsync(ct).AsTask();
+        return await Task.WhenAny(backoff, reconnection) == backoff;
+    }
+
+    private static DelegateFeed CreateFeed(params IFeedSession<long, long>[] sessions) =>
+        CreateFeed(new Queue<IFeedSession<long, long>>(sessions), FastResumePolicy);
+
+    // Delays and the stability period run on the given clock, so a test decides when they pass.
+    private static DelegateFeed CreateFeed(
+        IFeedSession<long, long>[] sessions,
+        RecordingTimeProvider clock,
+        int maxRetryAttempts = int.MaxValue)
+    {
+        var resumePolicy = CreateResumePolicy(new FeedResumeOptions
+        {
+            MaxRetryAttempts = maxRetryAttempts,
+            RetryDelay = RetryDelay,
+            MaxRetryDelay = RetryDelay,
+            StabilityPeriod = StabilityPeriod,
+            TimeProvider = clock
+        });
+
+        return CreateFeed(new Queue<IFeedSession<long, long>>(sessions), resumePolicy);
+    }
+
+    private static DelegateFeed CreateFeed(Queue<IFeedSession<long, long>> sessions, FeedResumePolicy resumePolicy)
+    {
         return new DelegateFeed(
-            _ => Task.FromResult(queue.Count > 0
-                ? queue.Dequeue()
+            _ => Task.FromResult(sessions.Count > 0
+                ? sessions.Dequeue()
                 : throw new InvalidOperationException("The test ran out of scripted sessions.")),
-            FastResumePolicy);
+            resumePolicy);
     }
 
     private static FeedResumePolicy CreateResumePolicy(FeedResumeOptions options) =>
