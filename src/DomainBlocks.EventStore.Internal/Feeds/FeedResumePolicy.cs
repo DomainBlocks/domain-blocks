@@ -40,6 +40,7 @@ internal sealed class FeedResumePolicy
         _isTransient = ex => ex is FeedSessionEndedException || isTransient(ex);
         _timeProvider = options.TimeProvider;
         _stabilityPeriod = options.StabilityPeriod;
+        RetryDelay = options.RetryDelay;
 
         _retryPipeline = RetryPipeline.Create(
             _isTransient,
@@ -53,9 +54,20 @@ internal sealed class FeedResumePolicy
     }
 
     /// <summary>
+    /// Gets the delay before the first retry.
+    /// </summary>
+    public TimeSpan RetryDelay { get; }
+
+    /// <summary>
     /// Determines whether an error is worth retrying.
     /// </summary>
     public bool IsTransient(Exception exception) => _isTransient(exception);
+
+    /// <summary>
+    /// Waits for <see cref="RetryDelay"/> on the policy's clock.
+    /// </summary>
+    public Task DelayAsync(CancellationToken cancellationToken) =>
+        Task.Delay(RetryDelay, _timeProvider, cancellationToken);
 
     /// <summary>
     /// Gets a timestamp from the policy's clock.

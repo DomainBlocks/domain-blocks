@@ -13,9 +13,11 @@ namespace DomainBlocks.EventStore.Internal.Feeds;
 /// <see cref="IFeedObserver{T}.OnResetAsync"/> first and recover missed items by re-reading from their last position.
 /// </para>
 /// <para>
-/// A session counts as working only once it has stayed up for <see cref="FeedResumeOptions.StabilityPeriod"/>. Until
-/// then, its failure counts as another failed attempt, so the feed keeps backing off. Neither connecting nor delivering
-/// an item is enough, because a session can fail after either, over and over.
+/// A session counts as working once it delivers an item, which shows that the feed is making progress. A session also
+/// counts once it has stayed up for <see cref="FeedResumeOptions.StabilityPeriod"/>, so that one with nothing to
+/// deliver can count too. Connecting is not enough, because a session can fail as soon as it reads. Until a session
+/// counts as working, its failure counts as another failed attempt, so the feed keeps backing off. After a working
+/// session fails, the feed reconnects after <see cref="FeedResumeOptions.RetryDelay"/>, and its backoff starts again.
 /// </para>
 /// <para>
 /// A store derives from this class to supply its sessions. If it holds anything across sessions, such as a replication
@@ -177,7 +179,8 @@ internal abstract class EventLogFeed<T, TMark> : IEventLogFeed<T, TMark>
         try
         {
             // One execution of the policy covers failures that follow each other, so that its backoff keeps growing. It
-            // ends only after a session that counted as working, and the next one starts without a delay.
+            // ends only after a session that counted as working. The next one still waits for the first retry delay,
+            // so that sessions that keep failing soon after they deliver can't reconnect faster than that.
             while (true)
             {
                 _stopCts.Token.ThrowIfCancellationRequested();
@@ -185,6 +188,8 @@ internal abstract class EventLogFeed<T, TMark> : IEventLogFeed<T, TMark>
                 await _resumePolicy
                     .ExecuteAsync(RunSessionAsync, _feedId, _stopCts.Token)
                     .ConfigureAwait(false);
+
+                await _resumePolicy.DelayAsync(_stopCts.Token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (_stopCts.IsCancellationRequested)
@@ -221,6 +226,7 @@ internal abstract class EventLogFeed<T, TMark> : IEventLogFeed<T, TMark>
     private async Task RunSessionAsync(CancellationToken cancellationToken)
     {
         long? connectedTimestamp = null;
+        var hasDelivered = false;
 
         try
         {
@@ -250,6 +256,7 @@ internal abstract class EventLogFeed<T, TMark> : IEventLogFeed<T, TMark>
                     RaiseHighWaterMark(mark);
 
                     await _observerHub.NotifyNextAsync(item, cancellationToken).ConfigureAwait(false);
+                    hasDelivered = true;
                 }
 
                 throw new FeedSessionEndedException();
@@ -257,10 +264,10 @@ internal abstract class EventLogFeed<T, TMark> : IEventLogFeed<T, TMark>
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
                                    _resumePolicy.IsTransient(ex) &&
-                                   connectedTimestamp is { } timestamp &&
-                                   _resumePolicy.IsStable(timestamp))
+                                   (hasDelivered ||
+                                    connectedTimestamp is { } timestamp && _resumePolicy.IsStable(timestamp)))
         {
-            Logger?.FeedConnectionLost(ex, _feedId);
+            Logger?.FeedConnectionLost(ex, _feedId, _resumePolicy.RetryDelay);
         }
     }
 

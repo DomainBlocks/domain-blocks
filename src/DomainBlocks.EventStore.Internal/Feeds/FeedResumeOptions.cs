@@ -6,7 +6,8 @@ internal sealed class FeedResumeOptions
 
     /// <summary>
     /// Gets or sets how many times in a row the feed retries before it faults. A failed attempt to create a session
-    /// counts, and so does a session that fails before it has stayed up for <see cref="StabilityPeriod"/>.
+    /// counts, and so does a session that fails before it delivers an item or has stayed up for
+    /// <see cref="StabilityPeriod"/>.
     /// </summary>
     public int MaxRetryAttempts { get; set; } = int.MaxValue;
 
@@ -22,8 +23,9 @@ internal sealed class FeedResumeOptions
     public TimeSpan MaxRetryDelay { get; set; } = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// Gets or sets how long a session must stay up to count as working. After the failure that ends such a session,
-    /// the feed reconnects without a delay, and its count of retries and its backoff start again.
+    /// Gets or sets how long a session must stay up to count as working, unless it delivers an item first. After the
+    /// failure that ends a working session, the feed reconnects after <see cref="RetryDelay"/>, and its count of
+    /// retries and its backoff start again.
     /// </summary>
     public TimeSpan StabilityPeriod { get; set; } = TimeSpan.FromMinutes(2);
 

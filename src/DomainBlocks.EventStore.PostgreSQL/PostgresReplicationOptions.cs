@@ -101,7 +101,7 @@ public sealed class PostgresReplicationOptions
     } = TimeSpan.FromSeconds(10);
 
     /// <summary>
-    /// Gets or sets the initial delay before reconnecting a failed replication connection. It grows exponentially, with
+    /// Gets or sets the initial delay before reconnecting a lost replication connection. It grows exponentially, with
     /// jitter, up to <see cref="MaxRetryDelay"/>. The default is 1 second.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
@@ -131,8 +131,8 @@ public sealed class PostgresReplicationOptions
 
     /// <summary>
     /// Gets or sets how many times in a row to retry a failed replication connection before subscriptions fail. A
-    /// connection that drops within 2 minutes counts as failed, and one that stays up longer reconnects at once and
-    /// starts the count and the delay again. The default is <see cref="int.MaxValue"/>.
+    /// connection that drops within 2 minutes, before it delivers an event, counts as failed. One that delivers an
+    /// event or stays up longer starts the count and the delay again. The default is <see cref="int.MaxValue"/>.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
     public int MaxRetryAttempts

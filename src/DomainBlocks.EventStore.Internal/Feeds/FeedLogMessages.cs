@@ -51,8 +51,12 @@ internal static partial class FeedLogMessages
     [LoggerMessage(LogLevel.Debug, "[feed: {FeedId}] stopping")]
     internal static partial void FeedStopping(this ILogger logger, string feedId);
 
-    [LoggerMessage(LogLevel.Warning, "[feed: {FeedId}] connection lost; reconnecting")]
-    internal static partial void FeedConnectionLost(this ILogger logger, Exception exception, string feedId);
+    [LoggerMessage(LogLevel.Warning, "[feed: {FeedId}] connection lost; reconnecting in {Delay}")]
+    internal static partial void FeedConnectionLost(
+        this ILogger logger,
+        Exception exception,
+        string feedId,
+        TimeSpan delay);
 
     [LoggerMessage(
         LogLevel.Warning,
