@@ -5,6 +5,8 @@ using DomainBlocks.EventStore.Filtering;
 using DomainBlocks.EventStore.Filtering.Nodes;
 using DomainBlocks.EventStore.Internal;
 using DomainBlocks.EventStore.Internal.Feeds;
+using DomainBlocks.EventStore.Internal.LevelTriggered;
+using DomainBlocks.EventStore.Internal.Notifications;
 using DomainBlocks.EventStore.Internal.Subscriptions;
 using DomainBlocks.EventStore.MongoDB.Feeds;
 using DomainBlocks.MongoDB.Sequencing;
@@ -80,6 +82,7 @@ public sealed class MongoEventStore<TEvent> : IEventStore<TEvent, string, Stream
     private readonly IEventCodec<TEvent, BsonValue, BsonValue> _eventCodec;
     private readonly ILogger? _logger;
     private readonly RefCountedFeed<EventLogDocument<TEvent>, BsonTimestamp> _feed;
+    private readonly PollingHeadNotifier? _headNotifier;
 
     internal MongoEventStore(
         IMongoClient client,
@@ -102,6 +105,10 @@ public sealed class MongoEventStore<TEvent> : IEventStore<TEvent, string, Stream
             .WithReadPreference(ReadPreference.Primary);
 
         _feed = CreateFeed(_eventLog, logger);
+
+        _headNotifier = options.LevelTriggeredPollInterval is { } pollInterval
+            ? new PollingHeadNotifier(ReadHeadAsync, pollInterval, logger)
+            : null;
     }
 
     /// <summary>
@@ -267,6 +274,19 @@ public sealed class MongoEventStore<TEvent> : IEventStore<TEvent, string, Stream
             correlationId,
             _logger);
 
+        if (_headNotifier is not null)
+        {
+            // The catch-up reader waits for the feed's mark. A level-triggered subscription has no feed, so it gives
+            // no mark.
+            return new LevelTriggeredSubscription<TEvent, BsonTimestamp, LogPosition>(
+                _headNotifier,
+                catchUpReader,
+                readMark: null!,
+                origin,
+                correlationId,
+                _logger);
+        }
+
         return new SubscriptionAsyncEnumerable<TEvent, EventLogDocument<TEvent>, BsonTimestamp, LogPosition>(
             _feed,
             catchUpReader,
@@ -298,6 +318,19 @@ public sealed class MongoEventStore<TEvent> : IEventStore<TEvent, string, Stream
             correlationId,
             _logger);
 
+        if (_headNotifier is not null)
+        {
+            // The catch-up reader waits for the feed's mark. A level-triggered subscription has no feed, so it gives
+            // no mark.
+            return new LevelTriggeredSubscription<TEvent, BsonTimestamp, StreamPosition>(
+                _headNotifier,
+                catchUpReader,
+                readMark: null!,
+                origin,
+                correlationId,
+                _logger);
+        }
+
         return new SubscriptionAsyncEnumerable<TEvent, EventLogDocument<TEvent>, BsonTimestamp, StreamPosition>(
             _feed,
             catchUpReader,
@@ -320,7 +353,25 @@ public sealed class MongoEventStore<TEvent> : IEventStore<TEvent, string, Stream
 
         // The feed's change stream runs on the client, so the feed stops before the client is disposed.
         await _feed.DisposeAsync().ConfigureAwait(false);
+
+        if (_headNotifier is not null)
+            await _headNotifier.DisposeAsync().ConfigureAwait(false);
+
         _ownedClient?.Dispose();
+    }
+
+    // The head only prompts a pull, so a majority read of the last position is enough.
+    private async ValueTask<LogPosition?> ReadHeadAsync(CancellationToken cancellationToken)
+    {
+        var last = await _eventLog
+            .Find(Builders<BsonDocument>.Filter.Empty)
+            .Sort(Builders<BsonDocument>.Sort.Descending(FieldNames.Position))
+            .Limit(1)
+            .Project(Builders<BsonDocument>.Projection.Include(FieldNames.Position))
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return last is null ? null : LogPosition.FromInt64(last[FieldNames.Position].AsInt64);
     }
 
     // Each feed has its own live document, which it sets to each inserted document and hands to every subscription.

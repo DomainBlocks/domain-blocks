@@ -8,6 +8,7 @@
     <InternalsVisibleTo Include="DomainBlocks.EventStore.Benchmarks"/>
     <InternalsVisibleTo Include="DomainBlocks.EventStore.PostgreSQL.Tests.Integration"/>
     <InternalsVisibleTo Include="DomainBlocks.EventStore.PostgreSQL.Tests.Unit"/>
+    <InternalsVisibleTo Include="DomainBlocks.Testing.Integration.EventStore.PostgreSQL"/>
   </ItemGroup>
 
   <ItemGroup>

@@ -309,6 +309,7 @@ public abstract class EventStoreFilteredSubscriptionTests<TStreamPos, TLogPos>(
         CancellationToken cancellationToken)
     {
         RequireCapability(StoreCapabilities.FilteredSubscriptions);
+        RequireCapability(StoreCapabilities.SubscriptionsFallBehind);
 
         var options = new SubscriptionOptions { Filter = EventFilter.EventNames(Placed), QueueCapacity = 1 };
 

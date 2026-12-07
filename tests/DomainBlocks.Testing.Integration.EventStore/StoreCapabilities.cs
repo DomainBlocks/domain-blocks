@@ -22,5 +22,10 @@ public enum StoreCapabilities
     /// <summary>
     /// Subscriptions select events with a filter given in their options.
     /// </summary>
-    FilteredSubscriptions = 4
+    FilteredSubscriptions = 4,
+
+    /// <summary>
+    /// Subscriptions queue live events, and report that they fell behind when the queue overflows.
+    /// </summary>
+    SubscriptionsFallBehind = 8
 }

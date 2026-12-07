@@ -333,6 +333,8 @@ public abstract class EventStoreSubscriptionTests<TStreamPos, TLogPos>(
     public async Task SubscribeToAll_WhenQueueOverflows_ReportsFellBehindAndRecovers(
         CancellationToken cancellationToken)
     {
+        RequireCapability(StoreCapabilities.SubscriptionsFallBehind);
+
         await using var enumerator = EventStore
             .SubscribeToAll(
                 SubscriptionOrigin.Start,

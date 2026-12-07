@@ -3,6 +3,8 @@ using DomainBlocks.EventStore.Codecs;
 using DomainBlocks.EventStore.Filtering;
 using DomainBlocks.EventStore.Internal;
 using DomainBlocks.EventStore.Internal.Feeds;
+using DomainBlocks.EventStore.Internal.LevelTriggered;
+using DomainBlocks.EventStore.Internal.Notifications;
 using DomainBlocks.EventStore.Internal.Subscriptions;
 using DomainBlocks.EventStore.PostgreSQL.Feeds;
 using Microsoft.Extensions.Logging;
@@ -101,6 +103,10 @@ public static class PostgresEventStore
 public sealed class PostgresEventStore<TEvent> : IEventStore<TEvent, string, StreamPosition, LogPosition>
     where TEvent : notnull
 {
+    // The catch-up readers wait for the feed's mark to become visible. A level-triggered subscription has no feed, so
+    // it gives them a mark below every position.
+    private const long NoFeedMark = -1;
+
     private readonly NpgsqlDataSource _dataSource;
     private readonly bool _ownsDataSource;
     private readonly PostgresEventStoreOptions _options;
@@ -108,6 +114,7 @@ public sealed class PostgresEventStore<TEvent> : IEventStore<TEvent, string, Str
     private readonly IAppender _appender;
     private readonly EventLogReader<TEvent> _reader;
     private readonly RefCountedFeed<EventLogRow<TEvent>, long> _feed;
+    private readonly PollingHeadNotifier? _headNotifier;
     private readonly IEventCodec<TEvent, PostgresEventData, string> _eventCodec;
     private readonly ILogger? _logger;
 
@@ -131,6 +138,10 @@ public sealed class PostgresEventStore<TEvent> : IEventStore<TEvent, string, Str
         _feed = feed;
         _eventCodec = eventCodec;
         _logger = logger;
+
+        _headNotifier = options.LevelTriggeredPollInterval is { } pollInterval
+            ? new PollingHeadNotifier(ReadHeadAsync, pollInterval, logger)
+            : null;
     }
 
     /// <summary>
@@ -270,6 +281,17 @@ public sealed class PostgresEventStore<TEvent> : IEventStore<TEvent, string, Str
             correlationId,
             _logger);
 
+        if (_headNotifier is not null)
+        {
+            return new LevelTriggeredSubscription<TEvent, long, LogPosition>(
+                _headNotifier,
+                catchUpReader,
+                NoFeedMark,
+                origin,
+                correlationId,
+                _logger);
+        }
+
         return new SubscriptionAsyncEnumerable<TEvent, EventLogRow<TEvent>, long, LogPosition>(
             _feed,
             catchUpReader,
@@ -298,6 +320,17 @@ public sealed class PostgresEventStore<TEvent> : IEventStore<TEvent, string, Str
             correlationId,
             _logger);
 
+        if (_headNotifier is not null)
+        {
+            return new LevelTriggeredSubscription<TEvent, long, StreamPosition>(
+                _headNotifier,
+                catchUpReader,
+                NoFeedMark,
+                origin,
+                correlationId,
+                _logger);
+        }
+
         return new SubscriptionAsyncEnumerable<TEvent, EventLogRow<TEvent>, long, StreamPosition>(
             _feed,
             catchUpReader,
@@ -313,8 +346,18 @@ public sealed class PostgresEventStore<TEvent> : IEventStore<TEvent, string, Str
         await _appender.DisposeAsync().ConfigureAwait(false);
         await _feed.DisposeAsync().ConfigureAwait(false);
 
+        if (_headNotifier is not null)
+            await _headNotifier.DisposeAsync().ConfigureAwait(false);
+
         if (_ownsDataSource)
             await _dataSource.DisposeAsync().ConfigureAwait(false);
+    }
+
+    // The head only prompts a pull, so it is read without the replication barrier. The pull reads behind it.
+    private async ValueTask<LogPosition?> ReadHeadAsync(CancellationToken cancellationToken)
+    {
+        var max = await _reader.GetMaxPositionAsync(cancellationToken).ConfigureAwait(false);
+        return max is { } position ? LogPosition.FromInt64(position) : null;
     }
 
     private async Task ThrowIfStreamNotFoundAsync(

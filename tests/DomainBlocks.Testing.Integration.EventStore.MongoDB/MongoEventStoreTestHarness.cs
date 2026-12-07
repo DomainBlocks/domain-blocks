@@ -19,7 +19,8 @@ public sealed class MongoEventStoreTestHarness(Action<MongoEventStoreOptions>? c
     public StoreCapabilities Capabilities =>
         StoreCapabilities.IdempotentAppends |
         StoreCapabilities.FilteredReads |
-        StoreCapabilities.FilteredSubscriptions;
+        StoreCapabilities.FilteredSubscriptions |
+        (Options.LevelTriggeredPollInterval is null ? StoreCapabilities.SubscriptionsFallBehind : 0);
 
     public IReadOnlyList<EventFormat> SupportedFormats { get; } =
         [EventFormat.Bson, EventFormat.Json, EventFormat.Protobuf];

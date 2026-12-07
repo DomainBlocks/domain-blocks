@@ -46,7 +46,9 @@ internal sealed class MongoCatchUpReader<TEvent, TPos>(
 
         try
         {
-            session.AdvanceOperationTime(highWaterMark);
+            // A level-triggered subscription has no feed, and so no mark to wait for.
+            if (highWaterMark is not null)
+                session.AdvanceOperationTime(highWaterMark);
 
             var end = await ReadEndAsync(session, cancellationToken).ConfigureAwait(false);
 

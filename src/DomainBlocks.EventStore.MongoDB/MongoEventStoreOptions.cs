@@ -97,6 +97,24 @@ public sealed class MongoEventStoreOptions
         }
     } = 1_000;
 
+    /// <summary>
+    /// Gets or sets how often level-triggered subscriptions poll for the head of the event log, or
+    /// <see langword="null"/> (the default) to keep the change stream feed. Internal while the subscription redesign
+    /// is in progress, so only tests opt in.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    internal TimeSpan? LevelTriggeredPollInterval
+    {
+        get;
+        set
+        {
+            if (value is { } interval)
+                ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(interval, TimeSpan.Zero);
+
+            field = value;
+        }
+    }
+
     private static void ThrowIfInvalidCollectionName(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
