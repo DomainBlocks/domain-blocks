@@ -16,7 +16,7 @@ proves afterwards that nothing went wrong:
 Scenarios go from one database node, one writer and one subscriber, up to clusters with failover, many writers and
 subscribers, and random network faults. Topologies are chosen by configuration: local containers, Patroni, Aurora and
 Atlas. Runs start from the command line and can be watched, and a UI shows what is happening and lets a user inject
-faults by hand. The UI matters early, because the platform is also for showing clients.
+faults by hand.
 
 ## Shape
 
@@ -137,7 +137,7 @@ source and fixed. Each one should become a scenario, so the fixes stay fixed:
 - Transient errors during catch-up, and giving up at `CatchUpMaxRetryAttempts` or `CatchUpRetryTimeout`
 
 Some configurations are expected to fail, such as asynchronous standbys or `w:1`. Those runs are still worth having:
-they show a client why the configuration matters.
+they show why the configuration matters.
 
 ## Phase 1: one node, end to end, with a UI
 
@@ -216,8 +216,8 @@ These are sketches. Phase 1 will change them.
   faulted, so network faults are on the client side only.
 - Cloud runs cost time and money, and failovers take tens of seconds to minutes, so scenarios need longer timeouts.
 
-**Phase 5: client-facing.**
-- Replay of recorded runs in the UI, so a real Atlas or Aurora failover can be shown without running one live.
+**Phase 5: replay and polish.**
+- Replay of recorded runs in the UI, so a real Atlas or Aurora failover can be reviewed without running one live.
 - A design pass on the UI, once the views have settled.
 
 ## Open decisions
