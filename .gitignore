@@ -62,3 +62,5 @@ nunit-*.xml
 
 # MkDocs generated site
 site/
+# Claude Code
+.claude/
