@@ -55,7 +55,10 @@ TBD
 
 ## Patterns We Use
 
-- The principle of high cohesion and low coupling
+- The principle of high cohesion and low coupling.
+- Wherever possible, prefer subtractive over additive changes. Remove dead code and simplify complex or redundant code.
+- Rule of thumb for applying DRY (Don't Repeat Yourself): at 3+ instances of substantially similar logic, consider
+  extracting a shared abstraction.
 
 ## Patterns We Do NOT Use
 
