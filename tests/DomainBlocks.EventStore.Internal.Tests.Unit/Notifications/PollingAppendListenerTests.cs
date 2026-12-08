@@ -5,7 +5,7 @@ using Shouldly;
 
 namespace DomainBlocks.EventStore.Internal.Tests.Unit.Notifications;
 
-public class PollingHeadListenerTests
+public class PollingAppendListenerTests
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(5);
@@ -100,7 +100,7 @@ public class PollingHeadListenerTests
 
     private IAsyncEnumerator<long?> Listen()
     {
-        var listener = new PollingHeadListener(ReadHeadAsync, Interval, _timeProvider);
+        var listener = new PollingAppendListener(ReadHeadAsync, Interval, _timeProvider);
         return listener.ListenAsync(_cancellationTokenSource.Token).GetAsyncEnumerator();
     }
 
