@@ -3,8 +3,8 @@ using Microsoft.Extensions.Logging;
 namespace DomainBlocks.EventStore.Internal.Notifications;
 
 /// <summary>
-/// Feeds a listener's heads into a store's head signal, and restarts the listener with backoff whenever it stops.
-/// Listener failures go no further than the log, so they never reach a subscription.
+/// Represents a pump that feeds a listener's heads into a store's head signal, and restarts the listener with backoff
+/// whenever it stops. Listener failures go no further than the log, so they never reach a subscription.
 /// </summary>
 internal sealed class AppendListenerPump(
     IAppendListener listener,
@@ -20,14 +20,14 @@ internal sealed class AppendListenerPump(
     private readonly string _listenerName = listener.GetType().Name;
 
     /// <summary>
-    /// Runs the listener until canceled, then completes. Never faults.
+    /// Runs the listener until canceled or the head signal source is disposed, then completes. Never faults.
     /// </summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         // Consecutive restarts without the listener getting as far as listening.
         var attempt = 0;
 
-        while (!cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested && !headSignalSource.IsDisposed)
         {
             Exception? error = null;
             var isListening = false;
@@ -52,7 +52,8 @@ internal sealed class AppendListenerPump(
                 error = ex;
             }
 
-            if (cancellationToken.IsCancellationRequested)
+            // A disposed source also fails the advance, so this ends the pump rather than restarting the listener.
+            if (cancellationToken.IsCancellationRequested || headSignalSource.IsDisposed)
                 return;
 
             attempt++;

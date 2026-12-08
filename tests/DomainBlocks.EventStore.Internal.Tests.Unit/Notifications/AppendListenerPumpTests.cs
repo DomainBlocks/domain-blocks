@@ -114,6 +114,36 @@ public class AppendListenerPumpTests
         _listener.SessionCount.ShouldBe(1);
     }
 
+    [Test]
+    public async Task RunAsync_SourceDisposedWhileListening_CompletesWithoutRestarting()
+    {
+        var session = await StartAsync(restartDelay: TimeSpan.Zero);
+        await session.WriteAsync(1);
+        await _headSignalSource.Signal.WaitForAsync(1, CancellationToken.None);
+
+        _headSignalSource.Dispose();
+        await session.WriteAsync(2);
+
+        await _run.WaitAsync(TimeSpan.FromSeconds(5));
+        RestartRecords().ShouldBeEmpty();
+        _listener.SessionCount.ShouldBe(1);
+    }
+
+    [Test]
+    public async Task RunAsync_SourceDisposedWhileWaitingToRestart_CompletesWithoutRestarting()
+    {
+        var timeProvider = new FakeTimeProvider();
+        var session = await StartAsync(TimeSpan.FromSeconds(1), timeProvider);
+        session.Complete();
+        await WaitUntilAsync(() => RestartRecords().Length == 1);
+
+        _headSignalSource.Dispose();
+        timeProvider.Advance(TimeSpan.FromSeconds(1));
+
+        await _run.WaitAsync(TimeSpan.FromSeconds(5));
+        _listener.SessionCount.ShouldBe(1);
+    }
+
     [TestCase(1, 0.0, 500)]
     [TestCase(2, 0.0, 1_000)]
     [TestCase(3, 0.5, 3_000)]
