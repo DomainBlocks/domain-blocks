@@ -3,12 +3,12 @@ using Microsoft.Extensions.Logging;
 namespace DomainBlocks.EventStore.Internal.Notifications;
 
 /// <summary>
-/// Feeds a listener's notifications into a signal, and restarts the listener with backoff whenever it stops. Listener
-/// failures go no further than the log, so they never reach a subscription.
+/// Feeds a listener's heads into a store's append signal, and restarts the listener with backoff whenever it stops.
+/// Listener failures go no further than the log, so they never reach a subscription.
 /// </summary>
-internal sealed class HeadListenerPump(
-    IHeadListener listener,
-    HeadSignal signal,
+internal sealed class AppendListenerPump(
+    IAppendListener listener,
+    AppendSignalSource signalSource,
     ILogger logger,
     TimeProvider? timeProvider = null,
     TimeSpan? initialRestartDelay = null,
@@ -40,13 +40,11 @@ internal sealed class HeadListenerPump(
                     {
                         isListening = true;
                         attempt = 0;
-                        logger.HeadListenerListening(_listenerName);
+                        logger.AppendListenerListening(_listenerName);
                     }
 
                     if (head is { } value)
-                        signal.Advance(value);
-                    else
-                        signal.Wake();
+                        signalSource.Advance(value);
                 }
             }
             catch (Exception ex)
@@ -62,7 +60,7 @@ internal sealed class HeadListenerPump(
 
             // The delay starts before the log line, so a test clock advanced once the line appears moves it.
             var restart = Task.Delay(delay, _timeProvider, cancellationToken);
-            logger.HeadListenerRestarting(error, _listenerName, attempt, delay);
+            logger.AppendListenerRestarting(error, _listenerName, attempt, delay);
 
             await restart.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }

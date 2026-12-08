@@ -7,10 +7,10 @@ using Shouldly;
 
 namespace DomainBlocks.EventStore.Internal.Tests.Unit.Notifications;
 
-public class HeadListenerPumpTests
+public class AppendListenerPumpTests
 {
-    private ScriptedHeadListener _listener = null!;
-    private HeadSignal _signal = null!;
+    private ScriptedAppendListener _listener = null!;
+    private AppendSignalSource _signalSource = null!;
     private FakeLogger _logger = null!;
     private CancellationTokenSource _cancellationTokenSource = null!;
     private Task _run = null!;
@@ -18,13 +18,14 @@ public class HeadListenerPumpTests
     [SetUp]
     public void SetUp()
     {
-        _listener = new ScriptedHeadListener();
-        _signal = new HeadSignal();
+        _listener = new ScriptedAppendListener();
+        _signalSource = new AppendSignalSource();
         _logger = new FakeLogger();
         _cancellationTokenSource = new CancellationTokenSource();
         _run = Task.CompletedTask;
     }
 
+    // Every test ends by canceling the pump, most of them while it is listening, and checking that it completes.
     [TearDown]
     public async Task TearDown()
     {
@@ -33,15 +34,25 @@ public class HeadListenerPumpTests
         _cancellationTokenSource.Dispose();
     }
 
-    [TestCase(7L)]
-    [TestCase(null)]
-    public async Task RunAsync_ItemReceived_ChangesSignal(long? head)
+    [Test]
+    public async Task RunAsync_HeadReceived_AdvancesSignal()
     {
         var session = await StartAsync();
 
-        await session.WriteAsync(head);
+        await session.WriteAsync(7);
 
-        (await _signal.WaitAsync(0, CancellationToken.None)).ShouldBe(new HeadSignalState(head, 1));
+        (await _signalSource.Signal.WaitAboveAsync(null, CancellationToken.None)).ShouldBe(7);
+    }
+
+    [Test]
+    public async Task RunAsync_EmptyLogReceived_LeavesSignalWithoutHead()
+    {
+        var session = await StartAsync();
+
+        await session.WriteAsync(null);
+        await WaitUntilAsync(() => _logger.Collector.Count == 1);
+
+        _signalSource.Head.ShouldBeNull();
     }
 
     [Test]
@@ -54,7 +65,7 @@ public class HeadListenerPumpTests
         var restarted = await _listener.NextSessionAsync();
         await restarted.WriteAsync(3);
 
-        (await _signal.WaitAsync(0, CancellationToken.None)).Head.ShouldBe(3);
+        (await _signalSource.Signal.WaitAboveAsync(null, CancellationToken.None)).ShouldBe(3);
         RestartRecords().ShouldHaveSingleItem().Exception.ShouldBe(error);
     }
 
@@ -91,17 +102,6 @@ public class HeadListenerPumpTests
     }
 
     [Test]
-    public async Task RunAsync_CanceledWhileListening_Completes()
-    {
-        await StartAsync();
-
-        await _cancellationTokenSource.CancelAsync();
-
-        await _run.WaitAsync(TimeSpan.FromSeconds(5));
-        RestartRecords().ShouldBeEmpty();
-    }
-
-    [Test]
     public async Task RunAsync_CanceledWhileWaitingToRestart_Completes()
     {
         var session = await StartAsync(TimeSpan.FromSeconds(1), new FakeTimeProvider());
@@ -121,7 +121,7 @@ public class HeadListenerPumpTests
     [TestCase(10, 1.0, 30_000)]
     public void GetRestartDelay_Attempt_DoublesWithJitterUpToMax(int attempt, double jitter, int expectedMilliseconds)
     {
-        var delay = HeadListenerPump.GetRestartDelay(
+        var delay = AppendListenerPump.GetRestartDelay(
             attempt, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), jitter);
 
         delay.ShouldBe(TimeSpan.FromMilliseconds(expectedMilliseconds));
@@ -129,13 +129,13 @@ public class HeadListenerPumpTests
 
     private Task<ChannelWriter<long?>> StartAsync(TimeSpan? restartDelay = null, TimeProvider? timeProvider = null)
     {
-        var pump = new HeadListenerPump(_listener, _signal, _logger, timeProvider, restartDelay, restartDelay);
+        var pump = new AppendListenerPump(_listener, _signalSource, _logger, timeProvider, restartDelay, restartDelay);
         _run = pump.RunAsync(_cancellationTokenSource.Token);
         return _listener.NextSessionAsync();
     }
 
     private FakeLogRecord[] RestartRecords() =>
-        _logger.Collector.GetSnapshot().Where(record => record.Id.Name == "HeadListenerRestarting").ToArray();
+        _logger.Collector.GetSnapshot().Where(record => record.Id.Name == "AppendListenerRestarting").ToArray();
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

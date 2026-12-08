@@ -5,10 +5,10 @@ using DomainBlocks.EventStore.Internal.Notifications;
 namespace DomainBlocks.EventStore.Internal.Tests.Unit.Notifications;
 
 /// <summary>
-/// A listener whose every listen is a session that the test scripts: it writes items to the session, then completes it
-/// to end the listen, or completes it with an error to fail it.
+/// An append listener whose every listen is a session that the test scripts: it writes heads to the session, then
+/// completes it to end the listen, or completes it with an error to fail it.
 /// </summary>
-internal sealed class ScriptedHeadListener : IHeadListener
+internal sealed class ScriptedAppendListener : IAppendListener
 {
     private readonly Channel<ChannelWriter<long?>> _sessions = Channel.CreateUnbounded<ChannelWriter<long?>>();
 
