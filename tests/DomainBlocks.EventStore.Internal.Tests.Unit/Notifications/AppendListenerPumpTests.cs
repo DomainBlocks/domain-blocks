@@ -41,7 +41,7 @@ public class AppendListenerPumpTests
 
         await session.WriteAsync(7);
 
-        (await _headSignalSource.Signal.WaitAboveAsync(-1, CancellationToken.None)).ShouldBe(7);
+        (await _headSignalSource.Signal.WaitForAsync(0, CancellationToken.None)).ShouldBe(7);
     }
 
     [Test]
@@ -65,7 +65,7 @@ public class AppendListenerPumpTests
         var restarted = await _listener.NextSessionAsync();
         await restarted.WriteAsync(3);
 
-        (await _headSignalSource.Signal.WaitAboveAsync(-1, CancellationToken.None)).ShouldBe(3);
+        (await _headSignalSource.Signal.WaitForAsync(0, CancellationToken.None)).ShouldBe(3);
         RestartRecords().ShouldHaveSingleItem().Exception.ShouldBe(error);
     }
 
