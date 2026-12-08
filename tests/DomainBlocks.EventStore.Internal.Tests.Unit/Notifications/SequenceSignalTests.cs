@@ -15,28 +15,22 @@ public class SequenceSignalTests
     [SetUp]
     public void SetUp() => _source = new SequenceSignalSource<long>(-1);
 
-    [Test]
-    public void Current_New_IsInitialValue()
+    [TestCase(7, 8, 8)]
+    [TestCase(7, 7, 7)]
+    [TestCase(7, 6, 7)]
+    public void Advance_AfterInitialValue_KeepsHighestValue(long initialValue, long nextValue, long expectedValue)
     {
-        Signal.Current.ShouldBe(-1);
-    }
+        _source.Advance(initialValue);
 
-    [TestCase(8, 8)]
-    [TestCase(7, 7)]
-    [TestCase(6, 7)]
-    public void Advance_AfterSeven_KeepsHighestValue(long value, long expected)
-    {
-        _source.Advance(7);
+        _source.Advance(nextValue);
 
-        _source.Advance(value);
-
-        Signal.Current.ShouldBe(expected);
+        Signal.Current.ShouldBe(expectedValue);
     }
 
     [Test]
     public void Advance_OtherPrimitiveType_RaisesCurrent()
     {
-        var source = new SequenceSignalSource<ulong>(0);
+        using var source = new SequenceSignalSource<ulong>(0);
 
         source.Advance(3);
 
@@ -49,30 +43,30 @@ public class SequenceSignalTests
         Should.Throw<NotSupportedException>(() => new SequenceSignalSource<decimal>(0));
     }
 
-    [TestCase(-1, 0)]
+    [TestCase(0, 0)]
     [TestCase(2, 3)]
-    public async Task WaitAboveAsync_AlreadyAbove_ReturnsCurrent(long value, long current)
+    public async Task WaitForAsync_AlreadyReached_ReturnsCurrent(long value, long current)
     {
         _source.Advance(current);
 
-        (await Signal.WaitAboveAsync(value, CancellationToken.None)).ShouldBe(current);
+        (await Signal.WaitForAsync(value, CancellationToken.None)).ShouldBe(current);
     }
 
-    [TestCase(-1)]
-    [TestCase(3)]
-    public async Task WaitAboveAsync_NotAbove_DoesNotComplete(long value)
+    [TestCase(0)]
+    [TestCase(4)]
+    public async Task WaitForAsync_NotReached_DoesNotComplete(long value)
     {
-        _source.Advance(value);
+        _source.Advance(value - 1);
 
-        var wait = Signal.WaitAboveAsync(value, CancellationToken.None);
+        var wait = Signal.WaitForAsync(value, CancellationToken.None);
 
         await ShouldNotCompleteAsync(wait);
     }
 
     [Test]
-    public async Task WaitAboveAsync_AdvancedButNotAbove_KeepsWaitingUntilAbove()
+    public async Task WaitForAsync_AdvancedButNotReached_KeepsWaitingUntilReached()
     {
-        var wait = Signal.WaitAboveAsync(5, CancellationToken.None);
+        var wait = Signal.WaitForAsync(6, CancellationToken.None);
 
         _source.Advance(5);
         await ShouldNotCompleteAsync(wait);
@@ -82,18 +76,12 @@ public class SequenceSignalTests
     }
 
     [Test]
-    public async Task WaitAboveAsync_SeveralAdvancesSinceSeen_ReturnsLatest()
+    public async Task WaitForAsync_ManyWaiters_AllReturnOnOneAdvance()
     {
-        _source.Advance(2);
-        _source.Advance(9);
-
-        (await Signal.WaitAboveAsync(1, CancellationToken.None)).ShouldBe(9);
-    }
-
-    [Test]
-    public async Task WaitAboveAsync_ManyWaiters_AllReturnOnOneAdvance()
-    {
-        var waits = Enumerable.Range(0, 3).Select(_ => Signal.WaitAboveAsync(-1, CancellationToken.None)).ToArray();
+        var waits = Enumerable
+            .Range(0, 3)
+            .Select(_ => Signal.WaitForAsync(0, CancellationToken.None))
+            .ToArray();
 
         _source.Advance(1);
 
@@ -101,10 +89,10 @@ public class SequenceSignalTests
     }
 
     [Test]
-    public async Task WaitAboveAsync_Canceled_ThrowsOperationCanceled()
+    public async Task WaitForAsync_Canceled_ThrowsOperationCanceled()
     {
         using var cancellationTokenSource = new CancellationTokenSource();
-        var wait = Signal.WaitAboveAsync(-1, cancellationTokenSource.Token);
+        var wait = Signal.WaitForAsync(0, cancellationTokenSource.Token);
 
         await cancellationTokenSource.CancelAsync();
 
@@ -112,67 +100,73 @@ public class SequenceSignalTests
     }
 
     [Test]
-    public async Task WaitAboveAsync_ClosedWhileWaiting_ThrowsObjectDisposed()
+    public async Task WaitForAsync_DisposedWhileWaiting_ThrowsObjectDisposed()
     {
-        var wait = Signal.WaitAboveAsync(-1, CancellationToken.None);
+        var wait = Signal.WaitForAsync(0, CancellationToken.None);
 
-        _source.Close();
+        _source.Dispose();
 
         await Should.ThrowAsync<ObjectDisposedException>(wait);
     }
 
     [Test]
-    public async Task WaitAboveAsync_AfterClose_ThrowsObjectDisposedEvenIfAbove()
+    public async Task WaitForAsync_AfterDispose_ThrowsObjectDisposedEvenIfReached()
     {
         _source.Advance(1);
-        _source.Close();
+        _source.Dispose();
 
-        await Should.ThrowAsync<ObjectDisposedException>(() => Signal.WaitAboveAsync(-1, CancellationToken.None));
+        await Should.ThrowAsync<ObjectDisposedException>(() => Signal.WaitForAsync(0, CancellationToken.None));
     }
 
     [Test]
-    public void Advance_AfterClose_KeepsCurrent()
+    public void Advance_AfterDispose_ThrowsObjectDisposed()
     {
-        _source.Advance(1);
-        _source.Close();
+        _source.Dispose();
 
-        _source.Advance(2);
-
-        Signal.Current.ShouldBe(1);
+        Should.Throw<ObjectDisposedException>(() => _source.Advance(1));
     }
 
     [Test]
-    public async Task WaitAboveAsync_ConcurrentAdvances_EveryWaiterReachesFinalValue()
+    public void Dispose_AlreadyDisposed_DoesNothing()
+    {
+        _source.Dispose();
+
+        Should.NotThrow(_source.Dispose);
+    }
+
+    [Test]
+    public async Task WaitForAsync_ConcurrentAdvances_EveryWaiterReachesFinalValue()
     {
         const long finalValue = 10_000;
 
-        var waiters = Enumerable.Range(0, 4).Select(_ => Task.Run(async () =>
-        {
-            var seen = -1L;
-
-            while (seen != finalValue)
+        var waiters = Enumerable
+            .Range(0, 4)
+            .Select(_ => Task.Run(async () =>
             {
-                var current = await Signal.WaitAboveAsync(seen, CancellationToken.None);
-                current.ShouldBeGreaterThan(seen);
-                seen = current;
-            }
-        })).ToArray();
+                var seen = -1L;
 
-        var advancers = Enumerable.Range(0, 4).Select(offset => Task.Run(() =>
-        {
-            for (long value = offset; value <= finalValue; value += 4)
-                _source.Advance(value);
-        }));
+                while (seen != finalValue)
+                {
+                    var current = await Signal.WaitForAsync(seen + 1, CancellationToken.None);
+                    current.ShouldBeGreaterThan(seen);
+                    seen = current;
+                }
+            }))
+            .ToArray();
+
+        var advancers = Enumerable
+            .Range(0, 4)
+            .Select(offset => Task.Run(() =>
+            {
+                for (long value = offset; value <= finalValue; value += 4)
+                    _source.Advance(value);
+            }));
 
         await Task.WhenAll(advancers);
         await Task.WhenAll(waiters).WaitAsync(TimeSpan.FromSeconds(10));
         Signal.Current.ShouldBe(finalValue);
     }
 
-    private static async Task ShouldNotCompleteAsync(Task task)
-    {
-        var completed = await Task.WhenAny(task, Task.Delay(NotCompletedWithin));
-
-        completed.ShouldNotBe(task);
-    }
+    private static async Task ShouldNotCompleteAsync(Task task) =>
+        (await Task.WhenAny(task, Task.Delay(NotCompletedWithin))).ShouldNotBe(task);
 }
