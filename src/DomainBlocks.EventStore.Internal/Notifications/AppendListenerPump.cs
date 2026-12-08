@@ -3,12 +3,11 @@ using Microsoft.Extensions.Logging;
 namespace DomainBlocks.EventStore.Internal.Notifications;
 
 /// <summary>
-/// Represents a pump that feeds a listener's heads into a store's head signal, and restarts the listener with backoff
+/// Represents a pump that feeds a listener's heads into the head signal it owns, and restarts the listener with backoff
 /// whenever it stops. Listener failures go no further than the log, so they never reach a subscription.
 /// </summary>
 internal sealed class AppendListenerPump(
     IAppendListener listener,
-    SequenceSignalSource<long> headSignalSource,
     ILogger logger,
     TimeProvider? timeProvider = null,
     TimeSpan? initialRestartDelay = null,
@@ -19,15 +18,37 @@ internal sealed class AppendListenerPump(
     private readonly TimeSpan _maxRestartDelay = maxRestartDelay ?? TimeSpan.FromSeconds(30);
     private readonly string _listenerName = listener.GetType().Name;
 
+    // Log positions start at 0, so -1 stands for an empty log.
+    private readonly SequenceSignalSource<long> _headSignalSource = new(-1);
+
     /// <summary>
-    /// Runs the listener until canceled or the head signal source is disposed, then completes. Never faults.
+    /// Gets the store's head: the highest log position the listener has reported.
+    /// </summary>
+    public SequenceSignal<long> HeadSignal => _headSignalSource.Signal;
+
+    /// <summary>
+    /// Runs the listener until canceled, then completes. Never faults. Call it once: on completion,
+    /// <see cref="HeadSignal"/> fails current and later waiters with <see cref="ObjectDisposedException"/>, as the
+    /// head won't advance again.
     /// </summary>
     public async Task RunAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ListenUntilCanceledAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _headSignalSource.Dispose();
+        }
+    }
+
+    private async Task ListenUntilCanceledAsync(CancellationToken cancellationToken)
     {
         // Consecutive restarts without the listener getting as far as listening.
         var attempt = 0;
 
-        while (!cancellationToken.IsCancellationRequested && !headSignalSource.IsDisposed)
+        while (!cancellationToken.IsCancellationRequested)
         {
             Exception? error = null;
             var isListening = false;
@@ -44,7 +65,7 @@ internal sealed class AppendListenerPump(
                     }
 
                     if (head is { } value)
-                        headSignalSource.Advance(value);
+                        _headSignalSource.Advance(value);
                 }
             }
             catch (Exception ex)
@@ -52,8 +73,7 @@ internal sealed class AppendListenerPump(
                 error = ex;
             }
 
-            // A disposed source also fails the advance, so this ends the pump rather than restarting the listener.
-            if (cancellationToken.IsCancellationRequested || headSignalSource.IsDisposed)
+            if (cancellationToken.IsCancellationRequested)
                 return;
 
             attempt++;

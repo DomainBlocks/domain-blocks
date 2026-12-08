@@ -10,7 +10,7 @@ namespace DomainBlocks.EventStore.Internal.Tests.Unit.Notifications;
 public class AppendListenerPumpTests
 {
     private ScriptedAppendListener _listener = null!;
-    private SequenceSignalSource<long> _headSignalSource = null!;
+    private AppendListenerPump _pump = null!;
     private FakeLogger _logger = null!;
     private CancellationTokenSource _cancellationTokenSource = null!;
     private Task _run = null!;
@@ -19,7 +19,6 @@ public class AppendListenerPumpTests
     public void SetUp()
     {
         _listener = new ScriptedAppendListener();
-        _headSignalSource = new SequenceSignalSource<long>(-1);
         _logger = new FakeLogger();
         _cancellationTokenSource = new CancellationTokenSource();
         _run = Task.CompletedTask;
@@ -41,7 +40,7 @@ public class AppendListenerPumpTests
 
         await session.WriteAsync(7);
 
-        (await _headSignalSource.Signal.WaitForAsync(0, CancellationToken.None)).ShouldBe(7);
+        (await _pump.HeadSignal.WaitForAsync(0, CancellationToken.None)).ShouldBe(7);
     }
 
     [Test]
@@ -52,7 +51,7 @@ public class AppendListenerPumpTests
         await session.WriteAsync(null);
         await WaitUntilAsync(() => _logger.Collector.Count == 1);
 
-        _headSignalSource.Current.ShouldBe(-1);
+        _pump.HeadSignal.Current.ShouldBe(-1);
     }
 
     [Test]
@@ -65,7 +64,7 @@ public class AppendListenerPumpTests
         var restarted = await _listener.NextSessionAsync();
         await restarted.WriteAsync(3);
 
-        (await _headSignalSource.Signal.WaitForAsync(0, CancellationToken.None)).ShouldBe(3);
+        (await _pump.HeadSignal.WaitForAsync(0, CancellationToken.None)).ShouldBe(3);
         RestartRecords().ShouldHaveSingleItem().Exception.ShouldBe(error);
     }
 
@@ -115,33 +114,14 @@ public class AppendListenerPumpTests
     }
 
     [Test]
-    public async Task RunAsync_SourceDisposedWhileListening_CompletesWithoutRestarting()
+    public async Task RunAsync_Canceled_FailsHeadSignalWaiters()
     {
-        var session = await StartAsync(restartDelay: TimeSpan.Zero);
-        await session.WriteAsync(1);
-        await _headSignalSource.Signal.WaitForAsync(1, CancellationToken.None);
+        await StartAsync();
+        var wait = _pump.HeadSignal.WaitForAsync(0, CancellationToken.None);
 
-        _headSignalSource.Dispose();
-        await session.WriteAsync(2);
+        await _cancellationTokenSource.CancelAsync();
 
-        await _run.WaitAsync(TimeSpan.FromSeconds(5));
-        RestartRecords().ShouldBeEmpty();
-        _listener.SessionCount.ShouldBe(1);
-    }
-
-    [Test]
-    public async Task RunAsync_SourceDisposedWhileWaitingToRestart_CompletesWithoutRestarting()
-    {
-        var timeProvider = new FakeTimeProvider();
-        var session = await StartAsync(TimeSpan.FromSeconds(1), timeProvider);
-        session.Complete();
-        await WaitUntilAsync(() => RestartRecords().Length == 1);
-
-        _headSignalSource.Dispose();
-        timeProvider.Advance(TimeSpan.FromSeconds(1));
-
-        await _run.WaitAsync(TimeSpan.FromSeconds(5));
-        _listener.SessionCount.ShouldBe(1);
+        await Should.ThrowAsync<ObjectDisposedException>(wait.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [TestCase(1, 0.0, 500)]
@@ -159,9 +139,8 @@ public class AppendListenerPumpTests
 
     private Task<ChannelWriter<long?>> StartAsync(TimeSpan? restartDelay = null, TimeProvider? timeProvider = null)
     {
-        var pump = new AppendListenerPump(
-            _listener, _headSignalSource, _logger, timeProvider, restartDelay, restartDelay);
-        _run = pump.RunAsync(_cancellationTokenSource.Token);
+        _pump = new AppendListenerPump(_listener, _logger, timeProvider, restartDelay, restartDelay);
+        _run = _pump.RunAsync(_cancellationTokenSource.Token);
         return _listener.NextSessionAsync();
     }
 
