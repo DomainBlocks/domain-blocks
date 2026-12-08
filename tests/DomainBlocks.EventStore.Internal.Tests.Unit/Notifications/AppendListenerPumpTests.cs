@@ -10,7 +10,7 @@ namespace DomainBlocks.EventStore.Internal.Tests.Unit.Notifications;
 public class AppendListenerPumpTests
 {
     private ScriptedAppendListener _listener = null!;
-    private AppendSignalSource _signalSource = null!;
+    private SequenceSignalSource<long> _headSignalSource = null!;
     private FakeLogger _logger = null!;
     private CancellationTokenSource _cancellationTokenSource = null!;
     private Task _run = null!;
@@ -19,7 +19,7 @@ public class AppendListenerPumpTests
     public void SetUp()
     {
         _listener = new ScriptedAppendListener();
-        _signalSource = new AppendSignalSource();
+        _headSignalSource = new SequenceSignalSource<long>(-1);
         _logger = new FakeLogger();
         _cancellationTokenSource = new CancellationTokenSource();
         _run = Task.CompletedTask;
@@ -41,18 +41,18 @@ public class AppendListenerPumpTests
 
         await session.WriteAsync(7);
 
-        (await _signalSource.Signal.WaitAboveAsync(null, CancellationToken.None)).ShouldBe(7);
+        (await _headSignalSource.Signal.WaitAboveAsync(-1, CancellationToken.None)).ShouldBe(7);
     }
 
     [Test]
-    public async Task RunAsync_EmptyLogReceived_LeavesSignalWithoutHead()
+    public async Task RunAsync_EmptyLogReceived_LeavesSignalAtInitialValue()
     {
         var session = await StartAsync();
 
         await session.WriteAsync(null);
         await WaitUntilAsync(() => _logger.Collector.Count == 1);
 
-        _signalSource.Head.ShouldBeNull();
+        _headSignalSource.Current.ShouldBe(-1);
     }
 
     [Test]
@@ -65,7 +65,7 @@ public class AppendListenerPumpTests
         var restarted = await _listener.NextSessionAsync();
         await restarted.WriteAsync(3);
 
-        (await _signalSource.Signal.WaitAboveAsync(null, CancellationToken.None)).ShouldBe(3);
+        (await _headSignalSource.Signal.WaitAboveAsync(-1, CancellationToken.None)).ShouldBe(3);
         RestartRecords().ShouldHaveSingleItem().Exception.ShouldBe(error);
     }
 
@@ -129,7 +129,8 @@ public class AppendListenerPumpTests
 
     private Task<ChannelWriter<long?>> StartAsync(TimeSpan? restartDelay = null, TimeProvider? timeProvider = null)
     {
-        var pump = new AppendListenerPump(_listener, _signalSource, _logger, timeProvider, restartDelay, restartDelay);
+        var pump = new AppendListenerPump(
+            _listener, _headSignalSource, _logger, timeProvider, restartDelay, restartDelay);
         _run = pump.RunAsync(_cancellationTokenSource.Token);
         return _listener.NextSessionAsync();
     }

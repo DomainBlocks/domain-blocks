@@ -3,12 +3,12 @@ using Microsoft.Extensions.Logging;
 namespace DomainBlocks.EventStore.Internal.Notifications;
 
 /// <summary>
-/// Feeds a listener's heads into a store's append signal, and restarts the listener with backoff whenever it stops.
+/// Feeds a listener's heads into a store's head signal, and restarts the listener with backoff whenever it stops.
 /// Listener failures go no further than the log, so they never reach a subscription.
 /// </summary>
 internal sealed class AppendListenerPump(
     IAppendListener listener,
-    AppendSignalSource signalSource,
+    SequenceSignalSource<long> headSignalSource,
     ILogger logger,
     TimeProvider? timeProvider = null,
     TimeSpan? initialRestartDelay = null,
@@ -44,7 +44,7 @@ internal sealed class AppendListenerPump(
                     }
 
                     if (head is { } value)
-                        signalSource.Advance(value);
+                        headSignalSource.Advance(value);
                 }
             }
             catch (Exception ex)
