@@ -34,24 +34,24 @@ public class AppendListenerPumpTests
     }
 
     [Test]
-    public async Task RunAsync_HeadReceived_AdvancesSignal()
+    public async Task RunAsync_HeadReceived_AdvancesGate()
     {
         var session = await StartAsync();
 
         await session.WriteAsync(7);
 
-        (await _pump.HeadSignal.WaitForAsync(0, CancellationToken.None)).ShouldBe(7);
+        (await _pump.HeadGate.WaitForAsync(0, CancellationToken.None)).ShouldBe(7);
     }
 
     [Test]
-    public async Task RunAsync_EmptyLogReceived_LeavesSignalAtInitialValue()
+    public async Task RunAsync_EmptyLogReceived_LeavesGateAtInitialValue()
     {
         var session = await StartAsync();
 
         await session.WriteAsync(null);
         await WaitUntilAsync(() => _logger.Collector.Count == 1);
 
-        _pump.HeadSignal.Current.ShouldBe(-1);
+        _pump.HeadGate.Current.ShouldBe(-1);
     }
 
     [Test]
@@ -64,7 +64,7 @@ public class AppendListenerPumpTests
         var restarted = await _listener.NextSessionAsync();
         await restarted.WriteAsync(3);
 
-        (await _pump.HeadSignal.WaitForAsync(0, CancellationToken.None)).ShouldBe(3);
+        (await _pump.HeadGate.WaitForAsync(0, CancellationToken.None)).ShouldBe(3);
         RestartRecords().ShouldHaveSingleItem().Exception.ShouldBe(error);
     }
 
@@ -114,10 +114,10 @@ public class AppendListenerPumpTests
     }
 
     [Test]
-    public async Task RunAsync_Canceled_FailsHeadSignalWaiters()
+    public async Task RunAsync_Canceled_FailsHeadGateWaiters()
     {
         await StartAsync();
-        var wait = _pump.HeadSignal.WaitForAsync(0, CancellationToken.None);
+        var wait = _pump.HeadGate.WaitForAsync(0, CancellationToken.None);
 
         await _cancellationTokenSource.CancelAsync();
 
