@@ -130,8 +130,9 @@ public sealed class PostgresReplicationOptions
     } = TimeSpan.FromMinutes(1);
 
     /// <summary>
-    /// Gets or sets how many times in a row to retry a failed connection attempt before subscriptions fail. The default
-    /// is <see cref="int.MaxValue"/>.
+    /// Gets or sets how many times in a row to retry a failed replication connection before subscriptions fail. A
+    /// connection that drops within 2 minutes, before it delivers an event, counts as failed. One that delivers an
+    /// event or stays up longer starts the count and the delay again. The default is <see cref="int.MaxValue"/>.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
     public int MaxRetryAttempts
