@@ -31,15 +31,16 @@ TBD
 ## File Naming
 
 - [TypeName].cs
-- One outer-most type per file
+- One outermost type per file
 
 ## Code Conventions
 
 - 120 char maximum line width - applies to both *.cs and *.md files
+- No linebreak at end of *.cs files
 - Prefer primary constructors
 - Use record types only where value semantics apply, otherwise choose classes
 - Sealed records and classes for implementations
-- Outer-most types internal by default, public only for the library's API surface
+- Outermost types internal by default, public only for the library's API surface
 - File-scoped namespaces
 
 ## Code Comments
@@ -59,6 +60,7 @@ TBD
 - Wherever possible, prefer subtractive over additive changes. Remove dead code and simplify complex or redundant code.
 - Rule of thumb for applying DRY (Don't Repeat Yourself): at 3+ instances of substantially similar logic, consider
   extracting a shared abstraction.
+- Prefer lock-free designs where practical.
 
 ## Patterns We Do NOT Use
 
