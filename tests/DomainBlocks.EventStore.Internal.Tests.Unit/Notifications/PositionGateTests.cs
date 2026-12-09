@@ -4,16 +4,16 @@ using Shouldly;
 
 namespace DomainBlocks.EventStore.Internal.Tests.Unit.Notifications;
 
-public class SequenceSignalTests
+public class PositionGateTests
 {
     private static readonly TimeSpan NotCompletedWithin = TimeSpan.FromMilliseconds(50);
 
-    private SequenceSignalSource<long> _source = null!;
+    private PositionGateSource _source = null!;
 
-    private SequenceSignal<long> Signal => _source.Signal;
+    private PositionGate Gate => _source.Gate;
 
     [SetUp]
-    public void SetUp() => _source = new SequenceSignalSource<long>(-1);
+    public void SetUp() => _source = new PositionGateSource(-1);
 
     [TestCase(7, 8, 8)]
     [TestCase(7, 7, 7)]
@@ -24,23 +24,7 @@ public class SequenceSignalTests
 
         _source.Advance(nextValue);
 
-        Signal.Current.ShouldBe(expectedValue);
-    }
-
-    [Test]
-    public void Advance_OtherPrimitiveType_RaisesCurrent()
-    {
-        using var source = new SequenceSignalSource<ulong>(0);
-
-        source.Advance(3);
-
-        source.Signal.Current.ShouldBe(3UL);
-    }
-
-    [Test]
-    public void Constructor_NonPrimitiveType_Throws()
-    {
-        Should.Throw<NotSupportedException>(() => new SequenceSignalSource<decimal>(0));
+        Gate.Current.ShouldBe(expectedValue);
     }
 
     [TestCase(0, 0)]
@@ -49,7 +33,7 @@ public class SequenceSignalTests
     {
         _source.Advance(current);
 
-        (await Signal.WaitForAsync(value, CancellationToken.None)).ShouldBe(current);
+        (await Gate.WaitForAsync(value, CancellationToken.None)).ShouldBe(current);
     }
 
     [TestCase(0)]
@@ -58,7 +42,7 @@ public class SequenceSignalTests
     {
         _source.Advance(value - 1);
 
-        var wait = Signal.WaitForAsync(value, CancellationToken.None);
+        var wait = Gate.WaitForAsync(value, CancellationToken.None);
 
         await ShouldNotCompleteAsync(wait);
     }
@@ -66,7 +50,7 @@ public class SequenceSignalTests
     [Test]
     public async Task WaitForAsync_AdvancedButNotReached_KeepsWaitingUntilReached()
     {
-        var wait = Signal.WaitForAsync(6, CancellationToken.None);
+        var wait = Gate.WaitForAsync(6, CancellationToken.None);
 
         _source.Advance(5);
         await ShouldNotCompleteAsync(wait);
@@ -80,7 +64,7 @@ public class SequenceSignalTests
     {
         var waits = Enumerable
             .Range(0, 3)
-            .Select(_ => Signal.WaitForAsync(0, CancellationToken.None))
+            .Select(_ => Gate.WaitForAsync(0, CancellationToken.None))
             .ToArray();
 
         _source.Advance(1);
@@ -92,7 +76,7 @@ public class SequenceSignalTests
     public async Task WaitForAsync_Canceled_ThrowsOperationCanceled()
     {
         using var cancellationTokenSource = new CancellationTokenSource();
-        var wait = Signal.WaitForAsync(0, cancellationTokenSource.Token);
+        var wait = Gate.WaitForAsync(0, cancellationTokenSource.Token);
 
         await cancellationTokenSource.CancelAsync();
 
@@ -102,7 +86,7 @@ public class SequenceSignalTests
     [Test]
     public async Task WaitForAsync_DisposedWhileWaiting_ThrowsObjectDisposed()
     {
-        var wait = Signal.WaitForAsync(0, CancellationToken.None);
+        var wait = Gate.WaitForAsync(0, CancellationToken.None);
 
         _source.Dispose();
 
@@ -115,7 +99,7 @@ public class SequenceSignalTests
         _source.Advance(1);
         _source.Dispose();
 
-        await Should.ThrowAsync<ObjectDisposedException>(() => Signal.WaitForAsync(0, CancellationToken.None));
+        await Should.ThrowAsync<ObjectDisposedException>(() => Gate.WaitForAsync(0, CancellationToken.None));
     }
 
     [Test]
@@ -147,7 +131,7 @@ public class SequenceSignalTests
 
                 while (seen != finalValue)
                 {
-                    var current = await Signal.WaitForAsync(seen + 1, CancellationToken.None);
+                    var current = await Gate.WaitForAsync(seen + 1, CancellationToken.None);
                     current.ShouldBeGreaterThan(seen);
                     seen = current;
                 }
@@ -164,7 +148,7 @@ public class SequenceSignalTests
 
         await Task.WhenAll(advancers);
         await Task.WhenAll(waiters).WaitAsync(TimeSpan.FromSeconds(10));
-        Signal.Current.ShouldBe(finalValue);
+        Gate.Current.ShouldBe(finalValue);
     }
 
     private static async Task ShouldNotCompleteAsync(Task task) =>
